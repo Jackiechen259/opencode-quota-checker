@@ -349,3 +349,6 @@ README.md, docs/architecture/usage-api.md             改 / 新增
 
 - **Phase 0**：用真实 API Key 跑一遍 `curl`（含"不带头 / 仅 Usage: Read 权限"两种情形），把结论补进 `docs/architecture/usage-api.md`。
 - 版本号仍是 `0.2.1`：发布前执行 `cargo xtask release minor`（破坏性变更，需在发布说明里写明"必须重新填写 API Key"）。
+
+> 2026-11-28 追加：Token 卡已改用 Console 文档化的 `GET /console/api/v2/usage/export?range=90d`
+> 逐日 CSV，支持「近 30 天 / 本期订阅 / 自定义 90 天区间」。旧 `usage/summary` 不再使用。
