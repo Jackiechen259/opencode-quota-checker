@@ -120,6 +120,8 @@ export function useQuota() {
 export function useTokenUsage() {
   const [token, setToken] = useState<TokenUsageDto>({
     report: null,
+    daily: [],
+    period: null,
     loading: false,
     error: null,
     lastSuccessMs: null,

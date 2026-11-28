@@ -39,7 +39,14 @@ const idleUpdate = {
 };
 
 const noUsage = { report: null, loading: false, error: null, lastSuccessMs: null };
-const noToken = { report: null, loading: false, error: null, lastSuccessMs: null };
+const noToken = {
+  report: null,
+  daily: [],
+  period: null,
+  loading: false,
+  error: null,
+  lastSuccessMs: null,
+};
 const noGoOverview = {
   status: null,
   activity: null,

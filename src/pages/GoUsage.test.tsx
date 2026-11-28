@@ -99,6 +99,8 @@ const token: TokenUsageDto = {
     cost_microcents: 1_400_000_000,
     fetched_at: NOW,
   },
+  daily: [],
+  period: null,
   loading: false,
   error: null,
   lastSuccessMs: NOW,

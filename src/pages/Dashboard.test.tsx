@@ -34,6 +34,8 @@ const report: UsageReport = {
 
 const noToken: TokenUsageDto = {
   report: null,
+  daily: [],
+  period: null,
   loading: false,
   error: null,
   lastSuccessMs: null,
@@ -51,6 +53,8 @@ const tokenReport: TokenUsageDto = {
     cost_microcents: 1_388_554_159,
     fetched_at: 1_778_800_000_000,
   },
+  daily: [],
+  period: null,
   loading: false,
   error: null,
   lastSuccessMs: 1_778_800_000_000,
@@ -100,7 +104,14 @@ describe("Dashboard", () => {
         report={report}
         loading={false}
         error={null}
-        token={{ report: null, loading: true, error: null, lastSuccessMs: null }}
+        token={{
+          report: null,
+          daily: [],
+          period: null,
+          loading: true,
+          error: null,
+          lastSuccessMs: null,
+        }}
         nowMs={0}
         onRefresh={() => {}}
       />,
@@ -116,6 +127,8 @@ describe("Dashboard", () => {
         error={null}
         token={{
           report: null,
+          daily: [],
+          period: null,
           loading: false,
           lastSuccessMs: null,
           error: {

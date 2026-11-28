@@ -87,9 +87,36 @@ export interface TokenUsageReport {
   fetched_at: number;
 }
 
+/** One UTC day of workspace token usage from the export CSV. */
+export interface TokenUsageDay {
+  date: string;
+  requests: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  total_tokens: number;
+  cost_microcents: number;
+}
+
+/**
+ * The current Go subscription period covering the usage window.
+ *
+ * `null` on the DTO when the backend could not read the Go status. When the
+ * exact period is unknown the UI estimates it from the monthly quota window
+ * and flips `estimated`.
+ */
+export interface TokenUsagePeriod {
+  starts_at: number;
+  resets_at: number;
+  estimated: boolean;
+}
+
 /** IPC snapshot for the Token 用量 card; separate from the quota snapshot. */
 export interface TokenUsageDto {
   report: TokenUsageReport | null;
+  daily: TokenUsageDay[];
+  period: TokenUsagePeriod | null;
   loading: boolean;
   error: AppError | null;
   lastSuccessMs: number | null;
