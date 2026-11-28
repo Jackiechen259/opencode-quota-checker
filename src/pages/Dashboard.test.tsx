@@ -1,7 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Dashboard } from "./Dashboard";
-import type { TokenUsageDto, UsageReport } from "../types/models";
+import type { TokenUsageDay, TokenUsageDto, UsageReport } from "../types/models";
 
 const report: UsageReport = {
   plan_type: "",
@@ -58,6 +58,64 @@ const tokenReport: TokenUsageDto = {
   loading: false,
   error: null,
   lastSuccessMs: 1_778_800_000_000,
+};
+
+const tokenNow = Date.UTC(2026, 4, 16, 12);
+const tokenPeriod = {
+  starts_at: Date.UTC(2026, 4, 1),
+  resets_at: Date.UTC(2026, 5, 1),
+  estimated: false,
+};
+const daily: TokenUsageDay[] = [
+  {
+    date: "2026-04-30",
+    requests: 9,
+    input_tokens: 900,
+    output_tokens: 0,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    total_tokens: 900,
+    cost_microcents: 9_000,
+  },
+  {
+    date: "2026-05-02",
+    requests: 3,
+    input_tokens: 60,
+    output_tokens: 10,
+    cache_read_tokens: 10,
+    cache_write_tokens: 5,
+    total_tokens: 85,
+    cost_microcents: 500,
+  },
+  {
+    date: "2026-05-10",
+    requests: 2,
+    input_tokens: 40,
+    output_tokens: 10,
+    cache_read_tokens: 10,
+    cache_write_tokens: 5,
+    total_tokens: 65,
+    cost_microcents: 500,
+  },
+];
+
+const rangedToken: TokenUsageDto = {
+  report: {
+    range: "30d",
+    requests: 99,
+    input_tokens: 900,
+    output_tokens: 0,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    total_tokens: 900,
+    cost_microcents: 9_000,
+    fetched_at: tokenNow,
+  },
+  daily,
+  period: tokenPeriod,
+  loading: false,
+  error: null,
+  lastSuccessMs: tokenNow,
 };
 
 describe("Dashboard", () => {
@@ -224,5 +282,146 @@ describe("Dashboard", () => {
     );
     screen.getByRole("button", { name: "立即刷新" }).click();
     expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("switches the token card to the current subscription period", () => {
+    render(
+      <Dashboard
+        report={report}
+        loading={false}
+        error={null}
+        token={rangedToken}
+        nowMs={tokenNow}
+        onRefresh={() => {}}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Token 用量统计范围"), {
+      target: { value: "period" },
+    });
+
+    expect(screen.getByTitle("150 个 Token")).toBeInTheDocument();
+    expect(screen.getByText("请求 5")).toBeInTheDocument();
+    expect(screen.getByText(/5 月 1 日/)).toBeInTheDocument();
+  });
+
+  it("supports a custom date range", () => {
+    render(
+      <Dashboard
+        report={report}
+        loading={false}
+        error={null}
+        token={rangedToken}
+        nowMs={tokenNow}
+        onRefresh={() => {}}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Token 用量统计范围"), {
+      target: { value: "custom" },
+    });
+    fireEvent.change(screen.getByLabelText("开始日期"), {
+      target: { value: "2026-05-10" },
+    });
+    fireEvent.change(screen.getByLabelText("结束日期"), {
+      target: { value: "2026-05-10" },
+    });
+
+    expect(screen.getByTitle("65 个 Token")).toBeInTheDocument();
+    expect(screen.getByText("请求 2")).toBeInTheDocument();
+  });
+
+  it("disables daily ranges when the export has never succeeded", () => {
+    render(
+      <Dashboard
+        report={report}
+        loading={false}
+        error={null}
+        token={{
+          ...rangedToken,
+          lastSuccessMs: null,
+        }}
+        nowMs={tokenNow}
+        onRefresh={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole("option", { name: "本期订阅" })).toBeDisabled();
+    expect(screen.getByRole("option", { name: "自定义" })).toBeDisabled();
+    expect(screen.getByText(/逐日用量暂不可用/)).toBeInTheDocument();
+  });
+
+  it("estimates the period from the monthly quota window", () => {
+    const monthly = {
+      key: "monthly",
+      label: "近一月",
+      quota: 100,
+      used: 10,
+      remaining: 90,
+      percent: 10,
+      subscribe_time: Date.UTC(2026, 5, 1),
+      reset_time: Date.UTC(2026, 5, 1),
+      reset_in_secs: 0,
+    };
+    render(
+      <Dashboard
+        report={{ ...report, windows: [...report.windows, monthly] }}
+        loading={false}
+        error={null}
+        token={{ ...rangedToken, period: null }}
+        nowMs={tokenNow}
+        onRefresh={() => {}}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Token 用量统计范围"), {
+      target: { value: "period" },
+    });
+
+    expect(screen.getByText(/约本期订阅/)).toBeInTheDocument();
+    expect(screen.getByTitle("150 个 Token")).toBeInTheDocument();
+  });
+
+  it("shows zero for a successful empty export", () => {
+    render(
+      <Dashboard
+        report={report}
+        loading={false}
+        error={null}
+        token={{
+          ...rangedToken,
+          report: { ...rangedToken.report!, total_tokens: 0, requests: 0 },
+          daily: [],
+          lastSuccessMs: tokenNow,
+        }}
+        nowMs={tokenNow}
+        onRefresh={() => {}}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Token 用量统计范围"), {
+      target: { value: "period" },
+    });
+
+    expect(screen.getByTitle("0 个 Token")).toBeInTheDocument();
+  });
+
+  it("keeps the range selector usable after a refresh failure", () => {
+    render(
+      <Dashboard
+        report={report}
+        loading={false}
+        error={null}
+        token={{
+          ...rangedToken,
+          error: { code: "rate_limited", user: "请求过于频繁，请稍后重试。", detail: "429" },
+        }}
+        nowMs={tokenNow}
+        onRefresh={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole("option", { name: "本期订阅" })).toBeEnabled();
+    expect(screen.getByText(/Token 用量更新失败/)).toBeInTheDocument();
   });
 });

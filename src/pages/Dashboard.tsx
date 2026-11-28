@@ -86,7 +86,7 @@ export function Dashboard({ report, loading, error, token, nowMs, onRefresh }: P
               ))}
             </div>
           </section>
-          <TokenUsageCard token={token} nowMs={nowMs} />
+          <TokenUsageCard token={token} nowMs={nowMs} quotaReport={report} />
         </>
       );
     }
