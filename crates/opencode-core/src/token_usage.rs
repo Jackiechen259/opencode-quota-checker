@@ -26,7 +26,10 @@
 use crate::OpenCodeError;
 use serde::{Deserialize, Serialize};
 
-/// Query range requested by the application.
+/// Label of the 30-day report carried by the DTO.
+///
+/// This is the aggregation window the application derives from the export; the
+/// HTTP request range is [`TOKEN_EXPORT_RANGE`] (`"90d"`), not this value.
 pub const TOKEN_USAGE_RANGE: &str = "30d";
 
 /// Export window requested for the per-day usage CSV.
@@ -35,7 +38,7 @@ pub const TOKEN_EXPORT_RANGE: &str = "90d";
 /// Display-ready workspace token usage for one period.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TokenUsageReport {
-    /// Period the server aggregated, e.g. `"30d"`.
+    /// Label for the aggregated range, e.g. `"30d"`.
     pub range: String,
     /// Total requests in the period.
     pub requests: u64,

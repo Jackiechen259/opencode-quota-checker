@@ -23,9 +23,9 @@ pub enum OpenCodeError {
     #[error("the workspace is not subscribed to OpenCode Go")]
     NotSubscribed,
 
-    /// The API key cannot read the workspace's Console usage summary.
+    /// The API key cannot read the workspace's Console usage export.
     ///
-    /// The Console summary requires the key's `usage:read` scope; a workspace
+    /// The Console export requires the key's `usage:read` scope; a workspace
     /// member without permission is denied the same way.
     #[error("the API key cannot read workspace usage")]
     UsagePermissionDenied,

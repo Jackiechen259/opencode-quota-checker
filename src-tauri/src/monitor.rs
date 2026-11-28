@@ -14,14 +14,17 @@ use crate::credential_task;
 use crate::error::AppError;
 use crate::events;
 use crate::state::{AppState, MonitorConfig};
-use opencode_core::{evaluate_alerts, QuotaService};
+use opencode_core::{
+    evaluate_alerts, token_report_for_range, GoStatusReport, QuotaService, TokenUsagePeriod,
+    TOKEN_USAGE_RANGE,
+};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Minimum time between background token-usage requests.
 ///
 /// The Go allowance keeps the user's configured cadence (30-3600 s), but the
-/// 30-day token summary changes slowly; one request per five minutes is plenty
+/// 90-day daily export changes slowly; one request per five minutes is plenty
 /// and keeps the internal Console endpoint out of Cloudflare rate limits.
 const TOKEN_USAGE_MIN_INTERVAL_MS: i64 = 5 * 60 * 1_000;
 
@@ -202,6 +205,17 @@ fn token_due(last_attempt_ms: Option<i64>, now_ms: i64) -> bool {
     }
 }
 
+/// Extracts the exact paid period from the Go status response.
+fn token_period(status: Option<&GoStatusReport>) -> Option<TokenUsagePeriod> {
+    let access = status?.access.as_ref()?;
+    let month = access.month.as_ref()?;
+    Some(TokenUsagePeriod {
+        starts_at: access.starts_at,
+        resets_at: month.resets_at,
+        estimated: false,
+    })
+}
+
 /// Starts one detached token-usage request.
 ///
 /// The task is independent of the quota request: it cannot block the quota
@@ -222,10 +236,33 @@ fn start_token_refresh(app: &AppHandle, state: &Arc<AppState>, api_key: String, 
     let state = Arc::clone(state);
     let service = state.service.clone();
     tauri::async_runtime::spawn(async move {
-        let result = service
-            .fetch_token_usage(&api_key)
-            .await
-            .map_err(AppError::from);
+        let (daily_result, status_result) = tokio::join!(
+            service.fetch_token_usage_daily(&api_key),
+            service.fetch_go_status(&api_key, false),
+        );
+
+        let period = match &status_result {
+            Ok(status) => token_period(status.as_ref()),
+            Err(error) => {
+                tracing::debug!(%error, "token subscription period unavailable");
+                None
+            }
+        };
+
+        let completed = chrono::Utc::now();
+        let completed_ms = completed.timestamp_millis();
+        let today = completed.date_naive();
+        let start = (today - chrono::Duration::days(29))
+            .format("%Y-%m-%d")
+            .to_string();
+        let end = today.format("%Y-%m-%d").to_string();
+
+        let result = daily_result.map_err(AppError::from).and_then(|daily| {
+            let report =
+                token_report_for_range(&daily, &start, &end, TOKEN_USAGE_RANGE, completed_ms)
+                    .map_err(AppError::from)?;
+            Ok((daily, report))
+        });
 
         {
             let mut token = state.token_usage.lock().expect("token usage mutex");
@@ -237,17 +274,23 @@ fn start_token_refresh(app: &AppHandle, state: &Arc<AppState>, api_key: String, 
             }
             token.loading = false;
             match result {
-                Ok(report) => {
+                Ok((daily, report)) => {
                     tracing::debug!(
                         total_tokens = report.total_tokens,
                         requests = report.requests,
                         "token usage refreshed"
                     );
                     token.report = Some(report);
+                    token.daily = daily;
+                    token.period = period;
                     token.error = None;
-                    token.last_success_ms = Some(chrono::Utc::now().timestamp_millis());
+                    token.last_success_ms = Some(completed_ms);
                 }
                 Err(error) => {
+                    // A failed export also leaves `period` untouched: the
+                    // previous subscription period and daily series stay valid,
+                    // and the frontend falls back to the quota estimate when
+                    // `period` is absent.
                     tracing::warn!(%error, "token usage refresh failed");
                     token.error = Some(error);
                 }
@@ -270,6 +313,51 @@ pub fn service() -> Result<QuotaService, AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opencode_core::{GoAccess, GoMeter};
+
+    fn meter(resets_at: i64) -> GoMeter {
+        GoMeter {
+            used_microcents: 1,
+            limit_microcents: 2,
+            resets_at,
+            percent: 50.0,
+            limited: false,
+        }
+    }
+
+    fn status(month: Option<GoMeter>) -> GoStatusReport {
+        GoStatusReport {
+            product: "go".to_owned(),
+            cancel_at_period_end: false,
+            use_balance: false,
+            access: Some(GoAccess {
+                starts_at: 1_777_000_000_000,
+                five_hour: None,
+                week: None,
+                month,
+            }),
+            fetched_at: 0,
+        }
+    }
+
+    #[test]
+    fn token_period_uses_the_go_subscription_month() {
+        let period = token_period(Some(&status(Some(meter(1_780_000_000_000)))))
+            .expect("a monthly meter yields a period");
+        assert_eq!(period.starts_at, 1_777_000_000_000);
+        assert_eq!(period.resets_at, 1_780_000_000_000);
+        assert!(!period.estimated);
+    }
+
+    #[test]
+    fn token_period_is_none_without_a_monthly_meter() {
+        assert!(token_period(Some(&status(None))).is_none());
+    }
+
+    #[test]
+    fn token_period_is_none_without_a_subscription() {
+        assert!(token_period(None).is_none());
+    }
 
     #[test]
     fn token_throttle_still_applies_after_a_failed_first_attempt() {

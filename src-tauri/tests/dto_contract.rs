@@ -9,7 +9,7 @@
 
 use opencode_core::{
     BillingReport, GoAccess, GoActivityDay, GoActivityReport, GoMeter, GoModelUsage,
-    GoStatusReport, OpenCodeError, QuotaService, TokenUsageReport,
+    GoStatusReport, OpenCodeError, QuotaService, TokenUsageDay, TokenUsagePeriod, TokenUsageReport,
 };
 use opencode_quota_checker_lib::credential_task::CredentialCheckResult;
 use opencode_quota_checker_lib::error::AppError;
@@ -213,6 +213,21 @@ fn token_usage_dto_uses_the_expected_contract() {
             cost_microcents: 30_000_000,
             fetched_at: 1_778_800_000_000,
         });
+        token.daily = vec![TokenUsageDay {
+            date: "2026-11-26".to_owned(),
+            requests: 15,
+            input_tokens: 150,
+            output_tokens: 30,
+            cache_read_tokens: 45,
+            cache_write_tokens: 15,
+            total_tokens: 240,
+            cost_microcents: 1_500,
+        }];
+        token.period = Some(TokenUsagePeriod {
+            starts_at: 1_777_000_000_000,
+            resets_at: 1_780_000_000_000,
+            estimated: false,
+        });
         token.last_success_ms = Some(42);
     }
     let json = serde_json::to_value(state.token_usage_dto()).expect("dto serializes");
@@ -235,6 +250,16 @@ fn token_usage_dto_uses_the_expected_contract() {
     assert_lacks(report, "inputTokens");
     assert_lacks(report, "costMicrocents");
     assert_eq!(report.get("total_tokens"), Some(&json!(6_100)));
+
+    assert_eq!(json.pointer("/daily/0/date"), Some(&json!("2026-11-26")));
+    assert_eq!(json.pointer("/daily/0/total_tokens"), Some(&json!(240)));
+    assert_lacks(json.get("daily").expect("daily array"), "totalTokens");
+    assert_eq!(
+        json.pointer("/period/starts_at"),
+        Some(&json!(1_777_000_000_000_i64))
+    );
+    assert_eq!(json.pointer("/period/estimated"), Some(&json!(false)));
+    assert_lacks(json.get("period").expect("period"), "startsAt");
 }
 
 #[test]
@@ -270,6 +295,8 @@ fn reset_token_usage_invalidates_in_flight_results() {
     state.reset_token_usage();
     let token = state.token_usage.lock().expect("token usage mutex");
     assert!(token.report.is_none(), "reset must clear the stale report");
+    assert!(token.daily.is_empty(), "reset must clear the daily series");
+    assert!(token.period.is_none(), "reset must clear the period");
     assert_eq!(
         token.generation,
         before + 1,

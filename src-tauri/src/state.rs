@@ -12,8 +12,8 @@ use crate::float::FloatRuntime;
 pub use crate::float::FloatStateDto;
 use crate::go_history::GoHistory;
 use opencode_core::{
-    BillingReport, GoActivityDay, GoActivityReport, GoStatusReport, QuotaService, TokenUsageReport,
-    UsageReport,
+    BillingReport, GoActivityDay, GoActivityReport, GoStatusReport, QuotaService, TokenUsageDay,
+    TokenUsagePeriod, TokenUsageReport, UsageReport,
 };
 use serde::Serialize;
 use std::collections::HashMap;
@@ -77,6 +77,10 @@ pub struct UsageState {
 #[derive(Debug, Default)]
 pub struct TokenUsageState {
     pub report: Option<TokenUsageReport>,
+    /// Daily rows from the 90-day Console export, oldest first.
+    pub daily: Vec<TokenUsageDay>,
+    /// Exact Go subscription period, absent until a status fetch succeeds.
+    pub period: Option<TokenUsagePeriod>,
     pub loading: bool,
     pub error: Option<AppError>,
     pub last_success_ms: Option<i64>,
@@ -409,6 +413,8 @@ pub struct UsageDto {
 #[serde(rename_all = "camelCase")]
 pub struct TokenUsageDto {
     pub report: Option<TokenUsageReport>,
+    pub daily: Vec<TokenUsageDay>,
+    pub period: Option<TokenUsagePeriod>,
     pub loading: bool,
     pub error: Option<AppError>,
     pub last_success_ms: Option<i64>,
@@ -505,6 +511,8 @@ impl AppState {
         let token = self.token_usage.lock().expect("token usage mutex");
         TokenUsageDto {
             report: token.report.clone(),
+            daily: token.daily.clone(),
+            period: token.period.clone(),
             loading: token.loading,
             error: token.error.clone(),
             last_success_ms: token.last_success_ms,
