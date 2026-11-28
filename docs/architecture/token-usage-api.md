@@ -54,7 +54,8 @@ day,user_type,user_id,user_name,provider,model,requests,input_tokens,output_toke
 解析规则：
 
 - 按**列名**定位，列顺序可以变化，多余列忽略；兼容 UTF-8 BOM、CRLF 与带引号的逗号。
-- 所有数值都是十进制整数。空值、负数、小数或溢出都报 `Parse` 错误。
+- 解析器读取的七个数值列（`requests`、`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_5m_tokens`、`cache_write_1h_tokens`、`cost_micro_cents`）按十进制整数解析：空值、负数、小数或溢出都报 `Parse` 错误。
+- 被忽略的列（`user_type`、`user_id`、`user_name`、`provider`、`model`、`cost_usd`）是可选的，应用既不要求也不校验其内容；`cost_usd` 是十进制美元展示值，不参与计算。
 - 应用**按 `day`（UTC）求和**，跨成员、服务账号、Provider 和模型聚合成一行 `TokenUsageDay`。
 - 只有表头、没有数据行是合法的空导出：得到空序列，30 天汇总为 0，而不是错误。
 
@@ -117,7 +118,7 @@ Token 卡错误，也不会让本次刷新失败。
 | `401` | `AuthenticationFailed` | API Key 无效或已被撤销，请在 OpenCode Console 重新创建 |
 | `403` | `UsagePermissionDenied` | 无法读取工作区用量：API Key 需要 Usage › Read 权限，或当前账号无权查看工作区用量 |
 | `429` | `RateLimited` | 请求过于频繁，请稍后重试 |
-| `400`（range 非法） | `Http` | 服务请求失败（HTTP 400） |
+| `400`（`range` 非法或 Cloudflare 拦截） | `Http` | 服务请求失败（HTTP 400） |
 | `503`（逐日汇总尚未就绪） | `Http` | 服务请求失败（HTTP 503） |
 | 其它 4xx/5xx | `Http` | 服务请求失败（HTTP nnn） |
 | 缺列 / 非法日期 / 空值 / 负数 / 小数 / 溢出 | `Parse` | Token 用量接口返回了无法识别的数据 |
@@ -136,7 +137,7 @@ generation，旧 Key 的在飞响应直接丢弃，不会覆盖新 Key 的数据
 - 后台监控：Token 请求最多**每 5 分钟**一次（按“尝试”计时，失败后也不会每个配额周期重试）；
   Go 配额仍按用户配置的 30–3600 秒轮询。没有额外的后台轮询。
 - 手动刷新、保存/测试凭据会强制请求一次；若已有 Token 请求在飞则跳过。
-- 切换 `近 30 天 / 本期订阅 / 自定义` 只在前端重新汇总已有的 `daily`，不发起网络请求。
+- 切换 `近 30 天 / 本期订阅 / 自定义` 只使用已有的 `report` / `daily`，不发起网络请求：`近 30 天` 直接显示后端生成的 `report`，另两个范围由前端从 `daily` 汇总。
 
 ## 失效排查
 
@@ -149,9 +150,8 @@ curl -sS -i "https://opencode.ai/console/api/v2/usage/export?range=90d" \
 
 1. `401` → 重新创建 Key；`403` → 在 Console 的 Key 权限中勾选 **Usage › Read**，并确认账号
    能查看整个工作区。
-2. `400` → `range` 只能是 `7d` / `30d` / `90d`；应用固定使用 `90d`。
+2. `400` → 两种可能：`range` 只能是 `7d` / `30d` / `90d`（应用固定使用 `90d`）；或连续快速请求被 Cloudflare 以 HTML 拦截，稍后重试，不要把轮询调得更快。
 3. `503` → Console 的逐日汇总尚未就绪，稍后重试；应用会保留上次成功的数据。
 4. `200` 但应用报“无法识别数据” → CSV 表头可能变化，用上面的命令对照列名表更新
    `crates/opencode-core/src/token_usage.rs` 与
    `tests/fixtures/opencode-console/usage-export.csv`。
-5. 连续快速请求偶尔会被 Cloudflare 以 `400` 拦截；应用已做 5 分钟节流，不要把轮询调得更快。

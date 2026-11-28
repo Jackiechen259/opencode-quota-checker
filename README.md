@@ -35,7 +35,7 @@ OpenCode 只报告百分比，应用将其归一化到 100 分制展示（总额
 
 Token 用量来自 Console 文档化的 Usage export 接口 `GET https://opencode.ai/console/api/v2/usage/export?range=90d`，使用同一枚 API Key 作为 Bearer、`Accept: text/csv`。它按 UTC 自然日返回**当前工作区全部模型**的逐行用量（成员 / 服务账号 × Provider × 模型），应用按天聚合后支持 `近 30 天`（默认）、`本期订阅`（Go 计费周期起点到今天；Go 状态不可用时按月度配额窗口估算并标注“约”）与 `自定义`（最多回溯 90 天的闭区间）三种统计范围，展示输入、输出、缓存读取/写入 token、请求数与按牌价折算的费用。导出不含 Web 搜索等附加服务，因此费用可能略低于旧汇总接口；该请求在独立任务中执行、后台最多每 5 分钟一次，范围切换只在前端重新汇总，失败不会影响 Go 配额。详见 [Token 用量接口契约](docs/architecture/token-usage-api.md)。
 
-「Go 用量」页面在打开时按需读取 Console 的 `/console/api/go/status`（计费周期、三个 meter、Extra usage 开关）、`/console/api/activity/go`（本期每日费用/请求/token 与模型请求数）和可选的 `/console/api/billing/status`（可用余额），据此计算累计曲线、月末预测与日均速度。Console 只返回**本期**每日数据，因此每次成功拉取后会把逐日数据合并到本地 `go-history.json`（保留约 400 天），用于绘制 GitHub 风格的年度活跃度格子图；更早的日期从首次记录开始逐日累积。点击标题栏的 **Activity** 图标即可打开，再次点击返回概览。这些请求只在页面活跃时发生，失败时回退到现有 Go 配额数据，不会影响 Dashboard、告警、托盘或悬浮窗。详见 [Go 用量接口契约](docs/architecture/go-usage-api.md)。
+「Go 用量」页面在打开时按需读取 Console 的 `/console/api/go/status`（计费周期、三个 meter、Extra usage 开关）、`/console/api/activity/go`（本期每日费用/请求/token 与模型请求数）和可选的 `/console/api/billing/status`（可用余额），据此计算累计曲线、月末预测与日均速度。`/console/api/activity/go` 与 `/console/api/billing/status` 只在页面活跃时请求；`/console/api/go/status` 还会被 Token 卡的后台刷新（最多每 5 分钟一次，`fresh=false`）读取，仅用于推导计费周期，失败时 Token 卡忽略。Console 只返回**本期**每日数据，因此每次成功拉取后会把逐日数据合并到本地 `go-history.json`（保留约 400 天），用于绘制 GitHub 风格的年度活跃度格子图；更早的日期从首次记录开始逐日累积。点击标题栏的 **Activity** 图标即可打开，再次点击返回概览。页面请求失败时回退到现有 Go 配额数据，不会影响 Dashboard、告警、托盘或悬浮窗。详见 [Go 用量接口契约](docs/architecture/go-usage-api.md)。
 
 解析、HTTP、凭据与告警逻辑（含 Token / Go 页面数据解析）全部位于 `crates/opencode-core`（单一业务逻辑来源，不依赖任何 UI 框架）；Tauri Rust 后端负责窗口、托盘、监控任务、通知与更新；React 只渲染状态并发送命令。
 

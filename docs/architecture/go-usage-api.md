@@ -128,12 +128,13 @@ Console 只返回**本期**的 `daily`（最多约 30 天），年度格子图�
 
 ## 请求策略
 
-- **按需请求**：只有打开 Go 页面时才请求；不加入后台 monitor。
-- 页面挂载时请求一次，之后每 5 分钟自动刷新；手动刷新/页面重试会强制一次。
+- **页面请求**：`/console/api/activity/go` 与可选的 `/console/api/billing/status` 只在 Go 页面活跃时请求，不加入后台 monitor。
+- **`/console/api/go/status` 例外**：后台 Token 刷新（最多每 5 分钟一次）也会以 `fresh=false` 请求它，仅用于推导 `access.starts_at` 与月度周期；该请求失败会被 Token 卡忽略，不影响 Go 页面。
+- 页面挂载时请求一次，之后每 5 分钟自动刷新；手动刷新/页面重试会强制一次（`fresh=true`）。
 - 三个请求并发；billing 失败不影响 status/activity。
 - 每次 activity 成功后立即把 `daily` 合并进本地历史（见上一节），同一份 `go://overview` 快照即可携带新格子。
 - 5 分钟缓存避免页面来回切换时重复请求；401/403/400/429 不自动重试。
-- Console 的 Cloudflare 可能对高频探测返回 400；应用已限制为页面活跃时的低频请求。
+- Console 的 Cloudflare 可能对高频探测返回 400；页面请求与 Token 后台刷新都已限制为低频（约每 5 分钟一次）。
 
 ## 错误语义
 

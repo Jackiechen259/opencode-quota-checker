@@ -22,7 +22,7 @@ export type TokenRangeMode = "30d" | "period" | "custom";
 
 /** Resolved inclusive date range rendered by the card. */
 export interface TokenRange {
-  /** `null` for the default 30-day range, which uses the export as-is. */
+  /** `null` for the default 30-day range, which uses the backend `report`. */
   start: string | null;
   end: string;
   label: string;
@@ -85,7 +85,8 @@ export function resolveEffectivePeriod(
 /**
  * Resolve the selected range into the dates and label the card renders.
  *
- * `30d` keeps `start: null` because the export itself is the 30-day window.
+ * `30d` keeps `start: null` because the card renders the backend's 30-day
+ * `report` directly.
  * `period` clamps the subscription start to the export window and notes when
  * data was dropped. `custom` clamps both ends and collapses an inverted range
  * so `start <= end` always holds.

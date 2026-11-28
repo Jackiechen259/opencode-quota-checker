@@ -276,17 +276,35 @@ fn usage_permission_error_has_a_stable_code() {
 #[test]
 fn reset_token_usage_invalidates_in_flight_results() {
     let state = state();
-    state.token_usage.lock().expect("token usage mutex").report = Some(TokenUsageReport {
-        range: "30d".to_owned(),
-        requests: 1,
-        input_tokens: 1,
-        output_tokens: 1,
-        cache_read_tokens: 1,
-        cache_write_tokens: 1,
-        total_tokens: 4,
-        cost_microcents: 1,
-        fetched_at: 1,
-    });
+    {
+        let mut token = state.token_usage.lock().expect("token usage mutex");
+        token.report = Some(TokenUsageReport {
+            range: "30d".to_owned(),
+            requests: 1,
+            input_tokens: 1,
+            output_tokens: 1,
+            cache_read_tokens: 1,
+            cache_write_tokens: 1,
+            total_tokens: 4,
+            cost_microcents: 1,
+            fetched_at: 1,
+        });
+        token.daily = vec![TokenUsageDay {
+            date: "2026-11-26".to_owned(),
+            requests: 15,
+            input_tokens: 150,
+            output_tokens: 30,
+            cache_read_tokens: 45,
+            cache_write_tokens: 15,
+            total_tokens: 240,
+            cost_microcents: 1_500,
+        }];
+        token.period = Some(TokenUsagePeriod {
+            starts_at: 1_777_000_000_000,
+            resets_at: 1_780_000_000_000,
+            estimated: false,
+        });
+    }
     let before = state
         .token_usage
         .lock()

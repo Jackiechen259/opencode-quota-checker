@@ -287,10 +287,11 @@ fn start_token_refresh(app: &AppHandle, state: &Arc<AppState>, api_key: String, 
                     token.last_success_ms = Some(completed_ms);
                 }
                 Err(error) => {
-                    // A failed export also leaves `period` untouched: the
-                    // previous subscription period and daily series stay valid,
-                    // and the frontend falls back to the quota estimate when
-                    // `period` is absent.
+                    // A failed export leaves `period` untouched: the previous
+                    // subscription period and daily series stay valid. The
+                    // frontend only falls back to the quota estimate after a
+                    // successful export whose Go-status fetch failed, which
+                    // stores `period = None`.
                     tracing::warn!(%error, "token usage refresh failed");
                     token.error = Some(error);
                 }
@@ -357,6 +358,18 @@ mod tests {
     #[test]
     fn token_period_is_none_without_a_subscription() {
         assert!(token_period(None).is_none());
+    }
+
+    #[test]
+    fn token_period_is_none_without_an_access_block() {
+        let report = GoStatusReport {
+            product: "go".to_owned(),
+            cancel_at_period_end: false,
+            use_balance: false,
+            access: None,
+            fetched_at: 0,
+        };
+        assert!(token_period(Some(&report)).is_none());
     }
 
     #[test]

@@ -69,7 +69,8 @@ export interface UsageReport {
 }
 
 /**
- * Workspace token usage for one period, from the Console Activity summary.
+ * Workspace token usage for one period, derived from the 90-day Console usage
+ * export CSV.
  *
  * The Rust `TokenUsageReport` has no `rename_all`, so these field names stay
  * snake_case just like `UsageReport`. Counts cross IPC as JSON numbers; the
