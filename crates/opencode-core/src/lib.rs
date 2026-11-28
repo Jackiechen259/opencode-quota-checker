@@ -23,4 +23,7 @@ pub use go_usage::{
 pub use models::{UsageReport, WindowReport};
 pub use quota::QuotaService;
 pub use threshold::{evaluate_alerts, AlertDecision, AlertEvaluation, Thresholds};
-pub use token_usage::{parse_token_usage, TokenUsageReport, TOKEN_USAGE_RANGE};
+pub use token_usage::{
+    parse_token_export, token_report_for_range, TokenUsageDay, TokenUsagePeriod, TokenUsageReport,
+    TOKEN_EXPORT_RANGE, TOKEN_USAGE_RANGE,
+};

@@ -11,14 +11,14 @@ const USAGE_MALFORMED: &str =
     include_str!("../../../tests/fixtures/opencode-go/usage-malformed.json");
 
 const USAGE_PATH: &str = "/zen/go/v1/usage";
-const CONSOLE_USAGE_PATH: &str = "/console/api/usage/summary";
+const CONSOLE_USAGE_EXPORT_PATH: &str = "/console/api/v2/usage/export";
 const GO_STATUS_PATH: &str = "/console/api/go/status";
 const GO_ACTIVITY_PATH: &str = "/console/api/activity/go";
 const BILLING_STATUS_PATH: &str = "/console/api/billing/status";
 const API_KEY: &str = "oc_sk_test_123";
 const WORKSPACE_ID: &str = "workspace-test-123";
-const TOKEN_USAGE_OK: &str =
-    include_str!("../../../tests/fixtures/opencode-console/usage-summary.json");
+const TOKEN_EXPORT_CSV: &str =
+    include_str!("../../../tests/fixtures/opencode-console/usage-export.csv");
 const GO_STATUS_OK: &str = include_str!("../../../tests/fixtures/opencode-go/go-status.json");
 const GO_ACTIVITY_OK: &str = include_str!("../../../tests/fixtures/opencode-go/go-activity.json");
 const BILLING_STATUS_OK: &str =
@@ -326,25 +326,24 @@ async fn quota_service_rejects_a_blank_api_key_without_a_request() {
 }
 
 #[tokio::test]
-async fn fetches_token_usage_with_the_console_summary_contract() {
+async fn fetches_token_usage_export_with_csv_accept() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path(CONSOLE_USAGE_PATH))
-        .and(query_param("range", "30d"))
-        .and(query_param("includeLegacyKeys", "true"))
-        .and(header("accept", "application/json"))
+        .and(path(CONSOLE_USAGE_EXPORT_PATH))
+        .and(query_param("range", "90d"))
+        .and(header("accept", "text/csv"))
         .and(header("authorization", format!("Bearer {API_KEY}")))
-        .respond_with(ResponseTemplate::new(200).set_body_string(TOKEN_USAGE_OK))
+        .respond_with(ResponseTemplate::new(200).set_body_string(TOKEN_EXPORT_CSV))
         .expect(1)
         .mount(&server)
         .await;
 
     let body = client(&server)
         .await
-        .fetch_token_usage(API_KEY)
+        .fetch_token_usage_export(API_KEY)
         .await
-        .expect("mock console endpoint is successful");
-    assert!(body.contains("totalCostMicroCents"));
+        .expect("mock export endpoint is successful");
+    assert!(body.starts_with("day,user_type"));
 
     let requests = server
         .received_requests()
@@ -363,7 +362,7 @@ async fn fetches_token_usage_with_the_console_summary_contract() {
     );
     assert!(
         !request.headers.contains_key("x-opencode-org-id"),
-        "the Console summary uses the key-bound workspace, not the Go header"
+        "the Console export uses the key-bound workspace, not the Go header"
     );
     assert!(
         !request.headers.contains_key("x-org-id"),
@@ -376,32 +375,45 @@ async fn fetches_token_usage_with_the_console_summary_contract() {
 }
 
 #[tokio::test]
-async fn quota_service_parses_the_token_usage_summary() {
+async fn quota_service_parses_the_token_export() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path(CONSOLE_USAGE_PATH))
-        .respond_with(ResponseTemplate::new(200).set_body_string(TOKEN_USAGE_OK))
+        .and(path(CONSOLE_USAGE_EXPORT_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(TOKEN_EXPORT_CSV))
         .mount(&server)
         .await;
 
     let service = QuotaService::with_client(client(&server).await);
-    let report = service
-        .fetch_token_usage(API_KEY)
+    let days = service
+        .fetch_token_usage_daily(API_KEY)
         .await
-        .expect("the summary is parsed");
+        .expect("the export parses");
 
-    assert_eq!(report.range, "30d");
-    assert_eq!(report.requests, 123);
-    assert_eq!(report.input_tokens, 1000);
-    assert_eq!(report.output_tokens, 2000);
-    assert_eq!(report.cache_read_tokens, 3000);
-    assert_eq!(report.cache_write_tokens, 100);
-    assert_eq!(report.total_tokens, 6100);
-    assert_eq!(report.cost_microcents, 30_000_000);
+    assert_eq!(days.len(), 3);
+    assert_eq!(days[2].date, "2026-11-26");
+    assert_eq!(days[2].requests, 15);
+    assert_eq!(days[2].total_tokens, 240);
 }
 
 #[tokio::test]
-async fn maps_token_usage_statuses_to_typed_errors_without_leaking_the_key() {
+async fn malformed_token_export_is_a_parse_error_not_zero_usage() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(CONSOLE_USAGE_EXPORT_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string("day,requests\n2026-11-26,1\n"))
+        .mount(&server)
+        .await;
+
+    let service = QuotaService::with_client(client(&server).await);
+    let error = service
+        .fetch_token_usage_daily(API_KEY)
+        .await
+        .expect_err("a partial CSV must fail");
+    assert!(matches!(error, OpenCodeError::Parse(_)));
+}
+
+#[tokio::test]
+async fn maps_token_export_statuses_to_typed_errors_without_leaking_the_key() {
     for (status, expected) in [
         (401, "authentication failed"),
         (403, "cannot read workspace usage"),
@@ -409,14 +421,14 @@ async fn maps_token_usage_statuses_to_typed_errors_without_leaking_the_key() {
     ] {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .and(path(CONSOLE_USAGE_PATH))
+            .and(path(CONSOLE_USAGE_EXPORT_PATH))
             .respond_with(ResponseTemplate::new(status).set_body_string("nope"))
             .mount(&server)
             .await;
 
         let error = client(&server)
             .await
-            .fetch_token_usage(API_KEY)
+            .fetch_token_usage_export(API_KEY)
             .await
             .expect_err("non-success status must fail");
 
@@ -436,33 +448,37 @@ async fn maps_token_usage_statuses_to_typed_errors_without_leaking_the_key() {
 }
 
 #[tokio::test]
-async fn malformed_token_usage_is_a_parse_error_not_zero_usage() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path(CONSOLE_USAGE_PATH))
-        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"totalRequests":"1"}"#))
-        .mount(&server)
-        .await;
+async fn maps_token_export_server_errors_to_http_errors() {
+    for status in [400, 503] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(CONSOLE_USAGE_EXPORT_PATH))
+            .respond_with(ResponseTemplate::new(status).set_body_string("unavailable"))
+            .mount(&server)
+            .await;
 
-    let service = QuotaService::with_client(client(&server).await);
-    let error = service
-        .fetch_token_usage(API_KEY)
-        .await
-        .expect_err("a partial summary must fail");
-    assert!(matches!(error, OpenCodeError::Parse(_)));
+        let error = client(&server)
+            .await
+            .fetch_token_usage_export(API_KEY)
+            .await
+            .expect_err("non-success status must fail");
+        assert!(
+            matches!(error, OpenCodeError::Http { status: actual, .. } if actual.as_u16() == status)
+        );
+    }
 }
 
 #[tokio::test]
 async fn token_usage_rejects_a_blank_api_key_without_a_request() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(TOKEN_USAGE_OK))
+        .respond_with(ResponseTemplate::new(200).set_body_string(TOKEN_EXPORT_CSV))
         .mount(&server)
         .await;
 
     let service = QuotaService::with_client(client(&server).await);
     let error = service
-        .fetch_token_usage("  ")
+        .fetch_token_usage_daily("  ")
         .await
         .expect_err("a blank key must fail");
     assert!(matches!(error, OpenCodeError::CredentialsMissing));

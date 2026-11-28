@@ -9,7 +9,7 @@ use crate::client::OpenCodeClient;
 use crate::error::OpenCodeError;
 use crate::go_usage::{parse_go_activity, parse_go_status, GoActivityReport, GoStatusReport};
 use crate::models::UsageReport;
-use crate::token_usage::{parse_token_usage, TokenUsageReport, TOKEN_USAGE_RANGE};
+use crate::token_usage::{parse_token_export, TokenUsageDay};
 use crate::usage::parse_usage;
 
 /// Fetches and normalizes OpenCode Go quota for the desktop application.
@@ -50,24 +50,20 @@ impl QuotaService {
         parse_usage(&body, chrono::Utc::now().timestamp_millis())
     }
 
-    /// Fetches and parses the workspace's 30-day token usage.
+    /// Fetches and parses the workspace's 90-day daily token usage.
     ///
-    /// This is the Console Activity summary, not the Go allowance endpoint.
-    /// The `api_key` is treated as a secret and only ever transmitted as a
-    /// request header.
-    pub async fn fetch_token_usage(
+    /// This is the Console usage export, not the Go allowance endpoint. The
+    /// `api_key` is treated as a secret and only ever transmitted as a request
+    /// header.
+    pub async fn fetch_token_usage_daily(
         &self,
         api_key: &str,
-    ) -> Result<TokenUsageReport, OpenCodeError> {
+    ) -> Result<Vec<TokenUsageDay>, OpenCodeError> {
         if api_key.trim().is_empty() {
             return Err(OpenCodeError::CredentialsMissing);
         }
-        let body = self.client.fetch_token_usage(api_key).await?;
-        parse_token_usage(
-            &body,
-            TOKEN_USAGE_RANGE,
-            chrono::Utc::now().timestamp_millis(),
-        )
+        let body = self.client.fetch_token_usage_export(api_key).await?;
+        parse_token_export(&body)
     }
 
     /// Fetches and parses the Go subscription status (meters + period start).

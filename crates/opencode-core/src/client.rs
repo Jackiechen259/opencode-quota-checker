@@ -8,23 +8,22 @@
 //! Endpoints:
 //!
 //! * `GET /zen/go/v1/usage` - Go allowance percentages.
-//! * `GET /console/api/usage/summary` - workspace token totals.
+//! * `GET /console/api/v2/usage/export` - workspace daily token usage CSV.
 //! * `GET /console/api/go/status` - Go subscription meters and period start.
 //! * `GET /console/api/activity/go` - Go-only daily and per-model activity.
 //! * `GET /console/api/billing/status` - available credit (optional).
 
-use crate::token_usage::TOKEN_USAGE_RANGE;
+use crate::token_usage::TOKEN_EXPORT_RANGE;
 use crate::OpenCodeError;
 use std::time::Duration;
 use url::Url;
 
 const DEFAULT_ENDPOINT: &str = "https://opencode.ai";
 const USAGE_PATH: &str = "/zen/go/v1/usage";
-const CONSOLE_USAGE_PATH: &str = "/console/api/usage/summary";
+const CONSOLE_USAGE_EXPORT_PATH: &str = "/console/api/v2/usage/export";
 const GO_STATUS_PATH: &str = "/console/api/go/status";
 const GO_ACTIVITY_PATH: &str = "/console/api/activity/go";
 const BILLING_STATUS_PATH: &str = "/console/api/billing/status";
-const INCLUDE_LEGACY_KEYS: &str = "true";
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 /// User agent required by the Go terms: clients must identify themselves
@@ -110,17 +109,15 @@ impl OpenCodeClient {
         .await
     }
 
-    /// Fetches the raw workspace token-usage summary for the last 30 days.
-    pub async fn fetch_token_usage(&self, api_key: &str) -> Result<String, OpenCodeError> {
-        self.get_json(
+    /// Fetches the documented workspace usage export as CSV (90-day window).
+    pub async fn fetch_token_usage_export(&self, api_key: &str) -> Result<String, OpenCodeError> {
+        self.get(
             api_key,
-            CONSOLE_USAGE_PATH,
-            &[
-                ("range", TOKEN_USAGE_RANGE),
-                ("includeLegacyKeys", INCLUDE_LEGACY_KEYS),
-            ],
+            CONSOLE_USAGE_EXPORT_PATH,
+            &[("range", TOKEN_EXPORT_RANGE)],
             None,
             Forbidden::Usage,
+            "text/csv",
         )
         .await
     }
@@ -154,7 +151,7 @@ impl OpenCodeClient {
             .await
     }
 
-    /// Shared GET implementation with bounded error bodies.
+    /// Shared JSON GET with bounded error bodies.
     async fn get_json(
         &self,
         api_key: &str,
@@ -162,6 +159,28 @@ impl OpenCodeClient {
         query: &[(&str, &str)],
         workspace_id: Option<&str>,
         forbidden: Forbidden,
+    ) -> Result<String, OpenCodeError> {
+        self.get(
+            api_key,
+            path,
+            query,
+            workspace_id,
+            forbidden,
+            "application/json",
+        )
+        .await
+    }
+
+    /// Shared GET implementation with a caller-chosen `Accept` and bounded
+    /// error bodies.
+    async fn get(
+        &self,
+        api_key: &str,
+        path: &str,
+        query: &[(&str, &str)],
+        workspace_id: Option<&str>,
+        forbidden: Forbidden,
+        accept: &str,
     ) -> Result<String, OpenCodeError> {
         let url = self
             .endpoint
@@ -172,7 +191,7 @@ impl OpenCodeClient {
             .http
             .get(url)
             .query(query)
-            .header("Accept", "application/json")
+            .header("Accept", accept)
             .header("User-Agent", USER_AGENT)
             .bearer_auth(api_key);
         if let Some(workspace_id) = workspace_id
