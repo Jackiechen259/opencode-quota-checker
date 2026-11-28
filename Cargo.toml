@@ -16,6 +16,7 @@ repository = "https://github.com/Jackiechen259/opencode-quota-checker"
 [workspace.dependencies]
 anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }
+csv = "1"
 directories = "6"
 keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }

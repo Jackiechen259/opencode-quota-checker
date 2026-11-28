@@ -9,6 +9,7 @@ description = "Platform-independent OpenCode Go quota client and domain model"
 
 [dependencies]
 chrono.workspace = true
+csv.workspace = true
 keyring.workspace = true
 reqwest.workspace = true
 serde.workspace = true
