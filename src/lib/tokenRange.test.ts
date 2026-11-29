@@ -2,8 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   addUtcDays,
   customBounds,
+  formatDateLabel,
+  inclusiveUtcDays,
+  presetCustomRange,
   resolveEffectivePeriod,
   resolveTokenRange,
+  seedCustomRange,
+  shiftCustomRange,
   sumTokenDays,
   utcDate,
 } from "./tokenRange";
@@ -160,6 +165,90 @@ describe("token range helpers", () => {
       end: "2026-05-16",
       label: "5 月 16 日",
       note: null,
+    });
+  });
+
+  it("resolves today and 7-day presets", () => {
+    expect(formatDateLabel("2026-05-01")).toBe("5 月 1 日");
+    expect(
+      resolveTokenRange({
+        mode: "today",
+        period,
+        customStart: "2026-05-01",
+        customEnd: "2026-05-16",
+        nowMs: NOW,
+      }),
+    ).toEqual({
+      start: "2026-05-16",
+      end: "2026-05-16",
+      label: "今天 · 5 月 16 日",
+      note: null,
+    });
+
+    expect(
+      resolveTokenRange({
+        mode: "7d",
+        period,
+        customStart: "2026-05-01",
+        customEnd: "2026-05-16",
+        nowMs: NOW,
+      }),
+    ).toEqual({
+      start: "2026-05-10",
+      end: "2026-05-16",
+      label: "近 7 天 · 5 月 10 日 – 今天",
+      note: null,
+    });
+  });
+
+  it("counts inclusive UTC days and builds clamped custom presets", () => {
+    expect(inclusiveUtcDays("2026-05-16", "2026-05-16")).toBe(1);
+    expect(inclusiveUtcDays("2026-05-10", "2026-05-16")).toBe(7);
+    expect(presetCustomRange(14, NOW)).toEqual({
+      start: "2026-05-03",
+      end: "2026-05-16",
+    });
+    expect(presetCustomRange(120, NOW)).toEqual({
+      start: "2026-02-16",
+      end: "2026-05-16",
+    });
+  });
+
+  it("shifts custom ranges and preserves width at export bounds", () => {
+    expect(shiftCustomRange("2026-05-10", "2026-05-16", -1, NOW)).toEqual({
+      start: "2026-05-03",
+      end: "2026-05-09",
+    });
+    expect(shiftCustomRange("2026-05-03", "2026-05-09", 1, NOW)).toEqual({
+      start: "2026-05-10",
+      end: "2026-05-16",
+    });
+    expect(shiftCustomRange("2026-02-20", "2026-02-26", -1, NOW)).toEqual({
+      start: "2026-02-16",
+      end: "2026-02-22",
+    });
+    expect(shiftCustomRange("2026-05-06", "2026-05-12", 1, NOW)).toEqual({
+      start: "2026-05-10",
+      end: "2026-05-16",
+    });
+  });
+
+  it("seeds custom dates from the active mode", () => {
+    expect(seedCustomRange("today", period, NOW)).toEqual({
+      start: "2026-05-16",
+      end: "2026-05-16",
+    });
+    expect(seedCustomRange("7d", period, NOW)).toEqual({
+      start: "2026-05-10",
+      end: "2026-05-16",
+    });
+    expect(seedCustomRange("period", period, NOW)).toEqual({
+      start: "2026-05-01",
+      end: "2026-05-16",
+    });
+    expect(seedCustomRange("30d", period, NOW)).toEqual({
+      start: "2026-04-17",
+      end: "2026-05-16",
     });
   });
 

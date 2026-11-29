@@ -6,14 +6,19 @@
 // cards. The card therefore owns its own loading/error presentation and keeps
 // the last successful report visible when a refresh fails.
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "../services/tauri";
 import { compact, number, relative, usdFromMicrocents } from "../lib/format";
 import {
   addUtcDays,
   customBounds,
+  formatDateLabel,
+  inclusiveUtcDays,
+  presetCustomRange,
   resolveEffectivePeriod,
   resolveTokenRange,
+  seedCustomRange,
+  shiftCustomRange,
   sumTokenDays,
   utcDate,
   type TokenRangeMode,
@@ -186,6 +191,8 @@ export function TokenUsageCard({
   const [mode, setMode] = useState<TokenRangeMode>("30d");
   const [customStart, setCustomStart] = useState(() => addUtcDays(utcDate(nowMs), -29));
   const [customEnd, setCustomEnd] = useState(() => utcDate(nowMs));
+  const [customTouched, setCustomTouched] = useState(false);
+  const optionRefs = useRef<Partial<Record<TokenRangeMode, HTMLButtonElement | null>>>({});
 
   if (!token.report && token.error) {
     return (
@@ -220,7 +227,7 @@ export function TokenUsageCard({
   const effectivePeriod = resolveEffectivePeriod(token.period, quotaReport);
   const periodAvailable = dailyAvailable && effectivePeriod !== null;
   const displayMode: TokenRangeMode =
-    (mode === "period" && !periodAvailable) || (mode === "custom" && !dailyAvailable)
+    (mode === "period" && !periodAvailable) || (mode !== "30d" && !dailyAvailable)
       ? "30d"
       : mode;
   const range = resolveTokenRange({
@@ -235,47 +242,212 @@ export function TokenUsageCard({
       ? token.report
       : sumTokenDays(token.daily, range.start, range.end, nowMs);
 
+  const today = utcDate(nowMs);
   const bounds = customBounds(nowMs);
+  const periodStart = effectivePeriod ? utcDate(effectivePeriod.starts_at) : null;
+  const clampedPeriodStart = periodStart
+    ? periodStart < bounds.min
+      ? bounds.min
+      : periodStart > today
+        ? today
+        : periodStart
+    : null;
+
+  const selectMode = (nextMode: TokenRangeMode) => {
+    if (nextMode === "custom" && !customTouched) {
+      const seeded = seedCustomRange(displayMode, effectivePeriod, nowMs);
+      setCustomStart(seeded.start);
+      setCustomEnd(seeded.end);
+    }
+    setMode(nextMode);
+  };
+
+  const rangeOptions: Array<{
+    value: TokenRangeMode;
+    label: string;
+    icon?: ReactNode;
+    disabled: boolean;
+    title: string;
+  }> = [
+    {
+      value: "today",
+      label: "今天",
+      disabled: !dailyAvailable,
+      title: dailyAvailable ? formatDateLabel(today) : "逐日用量暂不可用",
+    },
+    {
+      value: "7d",
+      label: "近 7 天",
+      disabled: !dailyAvailable,
+      title: dailyAvailable
+        ? `${formatDateLabel(addUtcDays(today, -6))} – 今天`
+        : "逐日用量暂不可用",
+    },
+    {
+      value: "30d",
+      label: "近 30 天",
+      disabled: false,
+      title: `${formatDateLabel(addUtcDays(today, -29))} – 今天`,
+    },
+    {
+      value: "period",
+      label: "本期订阅",
+      disabled: !periodAvailable,
+      title:
+        periodAvailable && clampedPeriodStart && effectivePeriod
+          ? `${effectivePeriod.estimated ? "约 " : ""}${formatDateLabel(clampedPeriodStart)} – 今天`
+          : !dailyAvailable
+            ? "逐日用量暂不可用"
+            : "暂未获取到订阅周期",
+    },
+    {
+      value: "custom",
+      label: "自定义",
+      icon: <Icons.Calendar size={13} />,
+      disabled: !dailyAvailable,
+      title: dailyAvailable ? "自定义 UTC 日期范围（最多 90 天）" : "逐日用量暂不可用",
+    },
+  ];
+
+  const handleOptionKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    currentValue: TokenRangeMode,
+  ) => {
+    const enabled = rangeOptions.filter((option) => !option.disabled);
+    if (enabled.length === 0) return;
+    const currentIndex = enabled.findIndex((option) => option.value === currentValue);
+    let targetIndex: number | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      targetIndex = currentIndex === -1 ? 0 : (currentIndex + 1) % enabled.length;
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      targetIndex =
+        currentIndex === -1 ? 0 : (currentIndex - 1 + enabled.length) % enabled.length;
+    } else if (event.key === "Home") {
+      targetIndex = 0;
+    } else if (event.key === "End") {
+      targetIndex = enabled.length - 1;
+    }
+    if (targetIndex === null) return;
+    event.preventDefault();
+    const target = enabled[targetIndex];
+    selectMode(target.value);
+    optionRefs.current[target.value]?.focus();
+  };
+
+  const effectiveStart = range.start ?? customStart;
+  const effectiveEnd = range.end;
+  const dayCount = inclusiveUtcDays(effectiveStart, effectiveEnd);
+  const customPresets = [14, 60, 90].map((days) => ({
+    days,
+    label: `近 ${days} 天`,
+    ...presetCustomRange(days, nowMs),
+  }));
+
   const rangeRow = (
     <>
       {displayMode === "custom" ? (
-        <div className="token-usage-range-row">
-          <label>
-            开始日期
-            <input
-              type="date"
-              className="text-input token-usage-date-input"
-              min={bounds.min}
-              max={customEnd}
-              value={customStart}
-              onChange={(event) => {
-                const value = event.target.value;
-                const next =
-                  value < bounds.min ? bounds.min : value > bounds.max ? bounds.max : value;
-                setCustomStart(next);
-                if (next > customEnd) setCustomEnd(next);
+        <div className="token-usage-custom-bar">
+          <div className="token-usage-custom-picker">
+            <button
+              type="button"
+              className="token-range-step-btn"
+              aria-label="上一区间"
+              title="向前移动一个时间段"
+              disabled={effectiveStart <= bounds.min}
+              onClick={() => {
+                const shifted = shiftCustomRange(effectiveStart, effectiveEnd, -1, nowMs);
+                setCustomStart(shifted.start);
+                setCustomEnd(shifted.end);
+                setCustomTouched(true);
               }}
-            />
-          </label>
-          <span>至</span>
-          <label>
-            结束日期
-            <input
-              type="date"
-              className="text-input token-usage-date-input"
-              min={customStart}
-              max={bounds.max}
-              value={customEnd}
-              onChange={(event) => {
-                const value = event.target.value;
-                const next =
-                  value < bounds.min ? bounds.min : value > bounds.max ? bounds.max : value;
-                setCustomEnd(next);
-                if (next < customStart) setCustomStart(next);
+            >
+              <Icons.ChevronLeft size={14} />
+            </button>
+            <div className="token-usage-date-group">
+              <input
+                type="date"
+                aria-label="开始日期"
+                title="开始日期 (UTC)"
+                className="token-usage-date-input"
+                min={bounds.min}
+                max={bounds.max}
+                value={effectiveStart}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (!value) return;
+                  const next =
+                    value < bounds.min ? bounds.min : value > bounds.max ? bounds.max : value;
+                  setCustomStart(next);
+                  if (next > effectiveEnd) setCustomEnd(next);
+                  setCustomTouched(true);
+                }}
+              />
+              <span className="token-usage-date-sep" aria-hidden="true">
+                至
+              </span>
+              <input
+                type="date"
+                aria-label="结束日期"
+                title="结束日期 (UTC)"
+                className="token-usage-date-input"
+                min={bounds.min}
+                max={bounds.max}
+                value={effectiveEnd}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (!value) return;
+                  const next =
+                    value < bounds.min ? bounds.min : value > bounds.max ? bounds.max : value;
+                  setCustomEnd(next);
+                  if (next < effectiveStart) setCustomStart(next);
+                  setCustomTouched(true);
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              className="token-range-step-btn"
+              aria-label="下一区间"
+              title="向后移动一个时间段"
+              disabled={effectiveEnd >= bounds.max}
+              onClick={() => {
+                const shifted = shiftCustomRange(effectiveStart, effectiveEnd, 1, nowMs);
+                setCustomStart(shifted.start);
+                setCustomEnd(shifted.end);
+                setCustomTouched(true);
               }}
-            />
-          </label>
-          <span className="token-usage-range-hint">UTC 日期 · 最多 90 天</span>
+            >
+              <Icons.ChevronRight size={14} />
+            </button>
+            <span className="token-range-days-badge">共 {dayCount} 天</span>
+          </div>
+          <div className="token-usage-custom-presets">
+            {customPresets.map((preset) => {
+              const isMatch =
+                effectiveStart === preset.start && effectiveEnd === preset.end;
+              return (
+                <button
+                  key={preset.days}
+                  type="button"
+                  className="token-range-preset-chip"
+                  aria-pressed={isMatch}
+                  onClick={() => {
+                    setCustomStart(preset.start);
+                    setCustomEnd(preset.end);
+                    setCustomTouched(true);
+                  }}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+            <span
+              className="token-usage-range-hint"
+              title="按 UTC 自然日统计，最多回溯 90 天"
+            >
+              UTC · 90 天内
+            </span>
+          </div>
         </div>
       ) : null}
       {range.note ? <p className="token-usage-range-note">{range.note}</p> : null}
@@ -295,20 +467,35 @@ export function TokenUsageCard({
         title="Token 用量"
         subtitle={`当前工作区 · 全部模型 · ${range.label}`}
         trailing={
-          <select
-            className="text-input token-usage-range-select"
+          <div
+            className="token-range-segmented"
+            role="radiogroup"
             aria-label="Token 用量统计范围"
-            value={displayMode}
-            onChange={(event) => setMode(event.target.value as TokenRangeMode)}
           >
-            <option value="30d">近 30 天</option>
-            <option value="period" disabled={!periodAvailable}>
-              本期订阅
-            </option>
-            <option value="custom" disabled={!dailyAvailable}>
-              自定义
-            </option>
-          </select>
+            {rangeOptions.map((option) => {
+              const isActive = displayMode === option.value;
+              return (
+                <button
+                  key={option.value}
+                  ref={(node) => {
+                    optionRefs.current[option.value] = node;
+                  }}
+                  type="button"
+                  role="radio"
+                  className="token-range-btn"
+                  aria-checked={isActive}
+                  disabled={option.disabled}
+                  tabIndex={isActive ? 0 : -1}
+                  title={option.title}
+                  onClick={() => selectMode(option.value)}
+                  onKeyDown={(event) => handleOptionKeyDown(event, option.value)}
+                >
+                  {option.icon}
+                  <span>{option.label}</span>
+                </button>
+              );
+            })}
+          </div>
         }
       />
       <TokenData report={activeReport} token={token} nowMs={nowMs} rangeRow={rangeRow} />

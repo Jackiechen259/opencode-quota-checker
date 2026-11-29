@@ -17,8 +17,8 @@ const DAY_MS = 86_400_000;
 /** Days covered by the Console export CSV, including today. */
 export const TOKEN_EXPORT_DAYS = 90;
 
-/** Range selector state: the fixed default, the subscription period, or a custom window. */
-export type TokenRangeMode = "30d" | "period" | "custom";
+/** Range selector state: quick presets, the subscription period, or a custom window. */
+export type TokenRangeMode = "today" | "7d" | "30d" | "period" | "custom";
 
 /** Resolved inclusive date range rendered by the card. */
 export interface TokenRange {
@@ -50,7 +50,7 @@ export function customBounds(nowMs: number): { min: string; max: string } {
 }
 
 /** `2026-05-01` → `5 月 1 日`. */
-function formatDateLabel(date: string): string {
+export function formatDateLabel(date: string): string {
   const [, month, day] = date.split("-");
   return `${Number(month)} 月 ${Number(day)} 日`;
 }
@@ -59,6 +59,79 @@ function clampDate(date: string, min: string, max: string): string {
   if (date < min) return min;
   if (date > max) return max;
   return date;
+}
+
+/** Count inclusive UTC days between `start` and `end` (minimum 1). */
+export function inclusiveUtcDays(start: string, end: string): number {
+  const diff = Math.round(
+    (Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / DAY_MS,
+  );
+  return Math.max(1, diff + 1);
+}
+
+/** Build a trailing N-day UTC range clamped to the 90-day export window. */
+export function presetCustomRange(
+  days: number,
+  nowMs: number,
+): { start: string; end: string } {
+  const { min, max } = customBounds(nowMs);
+  const clamped = Math.min(TOKEN_EXPORT_DAYS, Math.max(1, Math.round(days)));
+  return {
+    start: clampDate(addUtcDays(max, -(clamped - 1)), min, max),
+    end: max,
+  };
+}
+
+/** Shift a custom UTC range backward (-1) or forward (+1) by its span, preserving width at bounds. */
+export function shiftCustomRange(
+  start: string,
+  end: string,
+  direction: -1 | 1,
+  nowMs: number,
+): { start: string; end: string } {
+  const { min, max } = customBounds(nowMs);
+  const span = inclusiveUtcDays(start, end);
+  const nextStart = addUtcDays(start, direction * span);
+  const nextEnd = addUtcDays(end, direction * span);
+  if (direction === -1 && nextStart < min) {
+    return {
+      start: min,
+      end: clampDate(addUtcDays(min, span - 1), min, max),
+    };
+  }
+  if (direction === 1 && nextEnd > max) {
+    return {
+      start: clampDate(addUtcDays(max, -(span - 1)), min, max),
+      end: max,
+    };
+  }
+  return {
+    start: clampDate(nextStart, min, max),
+    end: clampDate(nextEnd, min, max),
+  };
+}
+
+/** Seed initial custom start/end dates from the previously active range mode. */
+export function seedCustomRange(
+  mode: TokenRangeMode,
+  period: TokenUsagePeriod | null,
+  nowMs: number,
+): { start: string; end: string } {
+  const today = utcDate(nowMs);
+  const { min } = customBounds(nowMs);
+  if (mode === "today") {
+    return { start: today, end: today };
+  }
+  if (mode === "7d") {
+    return { start: addUtcDays(today, -6), end: today };
+  }
+  if (mode === "period" && period !== null) {
+    return {
+      start: clampDate(utcDate(period.starts_at), min, today),
+      end: today,
+    };
+  }
+  return { start: addUtcDays(today, -29), end: today };
 }
 
 /**
@@ -109,6 +182,25 @@ export function resolveTokenRange(args: {
   };
 
   if (mode === "30d") return defaultRange;
+
+  if (mode === "today") {
+    return {
+      start: today,
+      end: today,
+      label: `今天 · ${formatDateLabel(today)}`,
+      note: null,
+    };
+  }
+
+  if (mode === "7d") {
+    const start = addUtcDays(today, -6);
+    return {
+      start,
+      end: today,
+      label: `近 7 天 · ${formatDateLabel(start)} – 今天`,
+      note: null,
+    };
+  }
 
   if (mode === "period") {
     if (period === null) return defaultRange;
